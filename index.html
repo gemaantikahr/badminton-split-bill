@@ -1,0 +1,1013 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <title>Badminton Cost Splitter</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Simple transitions + helpers */
+        .fade-enter {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+
+        .fade-enter-active {
+            opacity: 1;
+            transform: translateY(0);
+            transition: opacity .2s, transform .2s;
+        }
+
+        .table-sticky thead th {
+            position: sticky;
+            top: 0;
+            backdrop-filter: blur(8px);
+        }
+
+        .btn {
+            @apply inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium border border-transparent bg-indigo-600 text-white hover:bg-indigo-700;
+        }
+
+        .btn-secondary {
+            @apply inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 dark:bg-zinc-900 dark:text-zinc-100 dark:border-zinc-700;
+        }
+
+        .badge {
+            @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100;
+        }
+
+        .input {
+            @apply block w-full rounded-lg border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-sm;
+        }
+
+        .label {
+            @apply block text-sm font-medium text-gray-700 dark:text-zinc-300;
+        }
+
+        .link {
+            @apply text-indigo-600 hover:text-indigo-700;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50 text-gray-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <!-- Toasts -->
+    <div id="toast-root" class="fixed inset-x-0 top-3 z-[2000] flex flex-col items-center gap-2 pointer-events-none">
+    </div>
+
+    <!-- Confirm Modal -->
+    <div id="confirm-backdrop" class="fixed inset-0 z-[1500] hidden items-center justify-center bg-black/40 p-4">
+        <div class="w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 shadow-xl">
+            <div class="p-5">
+                <h3 id="confirm-title" class="text-lg font-semibold">Are you sure?</h3>
+                <p id="confirm-message" class="mt-2 text-sm text-gray-600 dark:text-zinc-300"></p>
+            </div>
+            <div class="flex items-center justify-end gap-2 border-t border-gray-200 dark:border-zinc-800 p-4">
+                <button id="confirm-cancel" class="btn-secondary">Cancel</button>
+                <button id="confirm-ok" class="btn">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header
+        class="sticky top-0 z-50 border-b border-gray-200/70 dark:border-zinc-800/70 bg-white/80 dark:bg-zinc-900/80 backdrop-blur">
+        <div class="mx-auto max-w-6xl px-4 py-3 flex items-center justify-between">
+            <a href="#/dashboard" class="text-base sm:text-lg font-semibold">🏸 Badminton Cost Splitter</a>
+            <nav class="flex items-center gap-1 overflow-x-auto">
+                <a class="px-3 py-1.5 rounded-lg text-sm hover:bg-gray-100 dark:hover:bg-zinc-800"
+                    href="#/dashboard">Dashboard</a>
+                <a class="px-3 py-1.5 rounded-lg text-sm hover:bg-gray-100 dark:hover:bg-zinc-800"
+                    href="#/settings">Settings</a>
+                <a class="px-3 py-1.5 rounded-lg text-sm hover:bg-gray-100 dark:hover:bg-zinc-800"
+                    href="#/games/new">New Game</a>
+                <a class="px-3 py-1.5 rounded-lg text-sm hover:bg-gray-100 dark:hover:bg-zinc-800" href="#/games">Games
+                    List</a>
+                <a class="px-3 py-1.5 rounded-lg text-sm hover:bg-gray-100 dark:hover:bg-zinc-800"
+                    href="#/reports">Reports</a>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Main -->
+    <main class="mx-auto max-w-6xl p-4 sm:p-6">
+        <div id="route-root" class="fade-enter fade-enter-active"></div>
+    </main>
+
+    <script type="module">
+        // ------------------------------
+        // Utilities
+        // ------------------------------
+        const LS_KEYS = {
+            settings: "baddy.settings",
+            games: "baddy.games",
+            schema: "baddy.schemaVersion",
+        };
+        const SCHEMA_VERSION = 1;
+
+        const $ = (sel, root = document) => root.querySelector(sel);
+        const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+        const uuid = () =>
+            ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c =>
+                (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)
+            );
+
+        const fmtCurrency = (n) => {
+            const num = Number(n ?? 0);
+            return new Intl.NumberFormat(undefined, { style: "currency", currency: guessCurrency(), maximumFractionDigits: 0 }).format(num);
+        };
+        const guessCurrency = () => {
+            // Attempt to default to IDR if locale includes 'id', else USD
+            return (navigator.language || "").toLowerCase().startsWith("id") ? "IDR" : "USD";
+        };
+
+        const toNumber = (val) => {
+            if (typeof val === "number") return val;
+            if (typeof val !== "string") return 0;
+            const cleaned = val.replace(/[^\d.-]/g, "");
+            const num = Number(cleaned);
+            return Number.isFinite(num) ? num : 0;
+        };
+
+        const toast = (msg, type = "success") => {
+            const root = $("#toast-root");
+            const el = document.createElement("div");
+            el.className = `pointer-events-auto w-fit max-w-[95vw] sm:max-w-md rounded-xl px-4 py-2 text-sm shadow-lg border ${type === "error"
+                ? "bg-red-50 border-red-200 text-red-800 dark:bg-red-950 dark:border-red-900 dark:text-red-100"
+                : "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950 dark:border-emerald-900 dark:text-emerald-100"
+                }`;
+            el.textContent = msg;
+            root.appendChild(el);
+            setTimeout(() => {
+                el.style.transition = "opacity .2s ease";
+                el.style.opacity = "0";
+                setTimeout(() => el.remove(), 250);
+            }, 1800);
+        };
+
+        const confirmModal = (title, message) => new Promise((resolve) => {
+            const backdrop = $("#confirm-backdrop");
+            $("#confirm-title").textContent = title || "Confirm";
+            $("#confirm-message").textContent = message || "";
+            backdrop.classList.remove("hidden");
+            const onCancel = () => { cleanup(); resolve(false); };
+            const onOk = () => { cleanup(); resolve(true); };
+            const cleanup = () => {
+                backdrop.classList.add("hidden");
+                ok.removeEventListener("click", onOk);
+                cancel.removeEventListener("click", onCancel);
+            };
+            const ok = $("#confirm-ok");
+            const cancel = $("#confirm-cancel");
+            ok.addEventListener("click", onOk);
+            cancel.addEventListener("click", onCancel);
+        });
+
+        const download = (filename, text, mime = "text/plain") => {
+            const blob = new Blob([text], { type: mime + ";charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+            setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 0);
+        };
+
+        // Instagram normalization
+        const normHandle = (h) => String(h || "").trim().replace(/^@/, "").toLowerCase();
+        const displayHandle = (h) => h ? (h.startsWith("@") ? h : "@" + h) : "";
+
+        // ------------------------------
+        // Storage Layer with safeguards
+        // ------------------------------
+        function safeParse(json, fallback) {
+            try { return JSON.parse(json); } catch { return fallback; }
+        }
+
+        function loadSettings() {
+            const raw = localStorage.getItem(LS_KEYS.settings);
+            const s = safeParse(raw, null);
+            if (!s || typeof s !== "object") {
+                return { landTotalCost: 0, cockUnitPrice: 0 };
+            }
+            return {
+                landTotalCost: toNumber(s.landTotalCost),
+                cockUnitPrice: toNumber(s.cockUnitPrice),
+            };
+        }
+
+        function saveSettings(settings) {
+            localStorage.setItem(LS_KEYS.settings, JSON.stringify({
+                landTotalCost: toNumber(settings.landTotalCost),
+                cockUnitPrice: toNumber(settings.cockUnitPrice),
+            }));
+            localStorage.setItem(LS_KEYS.schema, String(SCHEMA_VERSION));
+        }
+
+        function loadGames() {
+            const raw = localStorage.getItem(LS_KEYS.games);
+            const arr = safeParse(raw, []);
+            if (!Array.isArray(arr)) return [];
+            const sane = arr.map(g => ({
+                id: g.id || uuid(),
+                dateTime: g.dateTime || new Date().toISOString(),
+                teamA: Array.isArray(g.teamA) ? g.teamA.map(normHandle).slice(0, 2) : ["", ""],
+                teamB: Array.isArray(g.teamB) ? g.teamB.map(normHandle).slice(0, 2) : ["", ""],
+                cocksUsed: Math.max(0, Math.trunc(toNumber(g.cocksUsed))),
+                winner: g.winner === "A" || g.winner === "B" ? g.winner : null,
+                notes: typeof g.notes === "string" ? g.notes : "",
+                // originalCase map (optional legacy)
+                original: g.original && typeof g.original === "object" ? g.original : {},
+            }));
+            return sane;
+        }
+
+        function saveGames(games) {
+            localStorage.setItem(LS_KEYS.games, JSON.stringify(games));
+            localStorage.setItem(LS_KEYS.schema, String(SCHEMA_VERSION));
+        }
+
+        // ------------------------------
+        // Calculations
+        // ------------------------------
+        function getUniquePlayers(games) {
+            const set = new Set();
+            games.forEach(g => {
+                g.teamA.forEach(h => h && set.add(normHandle(h)));
+                g.teamB.forEach(h => h && set.add(normHandle(h)));
+            });
+            return [...set];
+        }
+
+        function calcCockShareForPlayer(player, games, cockUnitPrice) {
+            const p = normHandle(player);
+            let total = 0;
+            games.forEach(g => {
+                if (g.teamA.includes(p) || g.teamB.includes(p)) {
+                    total += (g.cocksUsed * cockUnitPrice) / 4;
+                }
+            });
+            return total;
+        }
+
+        function calcLandSharePerPlayer(landTotalCost, games) {
+            // Count participations across all games
+            const counts = {};
+            games.forEach(g => {
+                [...g.teamA, ...g.teamB].forEach(h => {
+                    if (!h) return;
+                    counts[h] = (counts[h] || 0) + 1;
+                });
+            });
+            const totalPlays = Object.values(counts).reduce((a, b) => a + b, 0);
+
+            const perPlayerShare = {};
+            for (const [h, plays] of Object.entries(counts)) {
+                perPlayerShare[h] = totalPlays > 0 ? (landTotalCost * plays / totalPlays) : 0;
+            }
+            return perPlayerShare; // map handle -> land share
+        }
+
+
+        function aggregateWinsLosses(games) {
+            const stats = {}; // handle -> {games,wins,losses}
+            games.forEach(g => {
+                const participants = [...g.teamA, ...g.teamB].filter(Boolean);
+                participants.forEach(h => {
+                    stats[h] ??= { games: 0, wins: 0, losses: 0 };
+                    stats[h].games++;
+                });
+                if (g.winner === "A") {
+                    g.teamA.forEach(h => { stats[h].wins++; });
+                    g.teamB.forEach(h => { stats[h].losses++; });
+                } else if (g.winner === "B") {
+                    g.teamB.forEach(h => { stats[h].wins++; });
+                    g.teamA.forEach(h => { stats[h].losses++; });
+                }
+            });
+            return stats;
+        }
+
+        function calcTotalsPerPlayer(settings, games) {
+            const unique = getUniquePlayers(games);
+            const landShares = calcLandSharePerPlayer(settings.landTotalCost, games);
+            const wl = aggregateWinsLosses(games);
+            const map = {};
+            unique.forEach(h => {
+                const cockShare = calcCockShareForPlayer(h, games, settings.cockUnitPrice);
+                const s = wl[h] || { games: 0, wins: 0, losses: 0 };
+                const winRate = s.games ? (s.wins / s.games) * 100 : 0;
+                const landShare = landShares[h] || 0;
+                map[h] = {
+                    cockShare,
+                    landShare,
+                    totalOwed: cockShare + landShare,
+                    games: s.games,
+                    wins: s.wins,
+                    losses: s.losses,
+                    winRate
+                };
+            });
+            return map; // handle -> totals
+        }
+
+        function buildTopWinners(perPlayerTotals, originalMap) {
+            const rows = Object.entries(perPlayerTotals).map(([handle, t]) => ({
+                handle,
+                name: originalMap[handle] ?? handle,
+                wins: t.wins,
+                losses: t.losses,
+                games: t.games,
+                winRate: t.winRate,
+                totalPay: t.totalOwed
+            }));
+            rows.sort((a, b) => {
+                if (b.wins !== a.wins) return b.wins - a.wins;
+                if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+                if (b.games !== a.games) return b.games - a.games;
+                return a.name.localeCompare(b.name);
+            });
+            // dense ranking with ties sharing rank number
+            let rank = 0, prev = null, sameCount = 0;
+            for (let i = 0; i < rows.length; i++) {
+                const key = rows[i].wins;
+                if (prev === null || key !== prev) {
+                    rank = rank + 1 + sameCount;
+                    sameCount = 0;
+                    prev = key;
+                } else {
+                    sameCount++;
+                }
+                rows[i].rank = rank;
+            }
+            return rows;
+        }
+
+        // Build original-case display map from games inputs (preserve latest typed casing, keep '@')
+        function buildOriginalCaseMap(games) {
+            const map = {};
+            games.forEach(g => {
+                const push = (raw) => {
+                    if (!raw) return;
+                    const n = normHandle(raw);
+                    if (!n) return;
+                    map[n] = raw.startsWith("@") ? raw : "@" + raw;
+                };
+                g.teamA.forEach(push);
+                g.teamB.forEach(push);
+            });
+            return map;
+        }
+
+        // ------------------------------
+        // Router
+        // ------------------------------
+        const routes = {
+            "#/dashboard": renderDashboard,
+            "#/settings": renderSettings,
+            "#/games": renderGamesList,
+            "#/games/new": renderGameForm,
+            "#/reports": renderReports,
+        };
+
+        function onRoute() {
+            const root = document.querySelector("#route-root");
+            root.innerHTML = "";
+            root.classList.add("fade-enter");
+            setTimeout(() => root.classList.add("fade-enter-active"), 0);
+
+            const hash = location.hash || "#/dashboard";
+            const segs = hash.split("/"); // e.g. ["#", "games", "new"] or ["#", "games", "123"]
+
+            // 1) specific routes FIRST
+            if (hash.startsWith("#/games/edit/")) {
+                const id = segs[3];
+                return renderGameForm(id);
+            }
+            if (hash === "#/games/new") {
+                return renderGameForm(null);
+            }
+
+            // 2) detail route AFTER excluding special cases
+            if (hash.startsWith("#/games/")) {
+                const id = segs[2];
+                if (id && id !== "new" && id !== "edit") {
+                    return renderGameDetail(id);
+                }
+            }
+
+            // 3) normal mapped routes
+            (routes[hash] || renderDashboard)();
+        }
+
+        window.addEventListener("hashchange", onRoute);
+        window.addEventListener("load", () => {
+            // Initial schema setup
+            if (!localStorage.getItem(LS_KEYS.schema)) {
+                localStorage.setItem(LS_KEYS.schema, String(SCHEMA_VERSION));
+                if (!localStorage.getItem(LS_KEYS.settings)) saveSettings({ landTotalCost: 0, cockUnitPrice: 0 });
+                if (!localStorage.getItem(LS_KEYS.games)) saveGames([]);
+            }
+            onRoute();
+        });
+
+        // ------------------------------
+        // Views
+        // ------------------------------
+        function renderDashboard() {
+            const settings = loadSettings();
+            const games = loadGames();
+            const totalGames = games.length;
+            const totalCocks = games.reduce((acc, g) => acc + (g.cocksUsed || 0), 0);
+            const uniques = getUniquePlayers(games).length;
+            const estimatedCost = totalCocks * settings.cockUnitPrice + settings.landTotalCost;
+
+            $("#route-root").innerHTML = `
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          ${cardStat("Total Games", totalGames)}
+          ${cardStat("Total Cocks Used", totalCocks)}
+          ${cardStat("Unique Players", uniques)}
+          ${cardStat("Estimated Total Session Cost", fmtCurrency(estimatedCost))}
+        </section>
+
+        <section class="mt-6 flex flex-wrap gap-2">
+          <a href="#/games/new" class="btn">➕ New Game</a>
+          <a href="#/games" class="btn-secondary">📋 Games List</a>
+          <a href="#/settings" class="btn-secondary">⚙️ Settings</a>
+          <a href="#/reports" class="btn-secondary">📊 Reports</a>
+        </section>
+
+        <section class="mt-8">
+          <h2 class="text-lg font-semibold mb-3">Recent Games</h2>
+          ${tableGames(games.slice().sort((a, b) => b.dateTime.localeCompare(a.dateTime)).slice(0, 5))}
+          <div class="mt-3">
+            <a class="link text-sm" href="#/games">View all →</a>
+          </div>
+        </section>
+      `;
+        }
+
+        function renderSettings() {
+            const s = loadSettings();
+            $("#route-root").innerHTML = `
+        <section class="max-w-xl">
+          <h2 class="text-lg font-semibold mb-4">Settings</h2>
+          <div class="space-y-4">
+            <div>
+              <label class="label">Land Total Cost</label>
+              <input id="landTotalCost" class="input" inputmode="decimal" value="${s.landTotalCost}">
+              <p class="text-xs text-gray-500 mt-1">Stored as raw number. Displayed as currency elsewhere.</p>
+            </div>
+            <div>
+              <label class="label">Cock Unit Price</label>
+              <input id="cockUnitPrice" class="input" inputmode="decimal" value="${s.cockUnitPrice}">
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="saveSettings" class="btn">Save Settings</button>
+              <button id="resetAll" class="btn-secondary">Reset Session</button>
+            </div>
+          </div>
+        </section>
+      `;
+            $("#saveSettings").addEventListener("click", () => {
+                const land = toNumber($("#landTotalCost").value);
+                const cock = toNumber($("#cockUnitPrice").value);
+                saveSettings({ landTotalCost: land, cockUnitPrice: cock });
+                toast("Settings saved");
+            });
+            $("#resetAll").addEventListener("click", async () => {
+                const ok = await confirmModal("Reset Session", "This will clear ALL games and keep settings. Continue?");
+                if (!ok) return;
+                saveGames([]);
+                toast("Session reset (games cleared)");
+                onRoute();
+            });
+        }
+
+        function renderGameForm(editId = null) {
+            const settings = loadSettings(); // not directly used, but kept for future validations
+            const games = loadGames();
+            const isEdit = !!editId;
+            const existing = isEdit ? games.find(g => g.id === editId) : null;
+
+            const v = existing || {
+                id: uuid(),
+                dateTime: new Date().toISOString(),
+                teamA: ["", ""],
+                teamB: ["", ""],
+                cocksUsed: 0,
+                winner: null,
+                notes: "",
+            };
+
+            $("#route-root").innerHTML = `
+        <section class="max-w-2xl">
+          <div class="mb-4 flex items-center justify-between">
+            <h2 class="text-lg font-semibold">${isEdit ? "Edit Game" : "New Game"}</h2>
+            ${isEdit ? `<a class="link text-sm" href="#/games/${v.id}">View Game →</a>` : ""}
+          </div>
+          <form id="gameForm" class="space-y-5">
+            <div>
+              <label class="label">Date & Time</label>
+              <input id="dateTime" type="datetime-local" class="input"
+                     value="${toLocalInputValue(v.dateTime)}">
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="label">Team A - Player 1 (Instagram)</label>
+                <input id="a1" class="input" placeholder="@user_a1" value="${v.teamA[0] || ""}">
+              </div>
+              <div>
+                <label class="label">Team A - Player 2 (Instagram)</label>
+                <input id="a2" class="input" placeholder="@user_a2" value="${v.teamA[1] || ""}">
+              </div>
+              <div>
+                <label class="label">Team B - Player 1 (Instagram)</label>
+                <input id="b1" class="input" placeholder="@user_b1" value="${v.teamB[0] || ""}">
+              </div>
+              <div>
+                <label class="label">Team B - Player 2 (Instagram)</label>
+                <input id="b2" class="input" placeholder="@user_b2" value="${v.teamB[1] || ""}">
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label class="label">Cocks Used</label>
+                <input id="cocksUsed" type="number" min="0" step="1" class="input" value="${v.cocksUsed}">
+              </div>
+              <div class="sm:col-span-2">
+                <label class="label">Winner</label>
+                <div class="flex items-center gap-3 mt-1">
+                  ${radio("winner", "A", v.winner === "A", "Team A")}
+                  ${radio("winner", "B", v.winner === "B", "Team B")}
+                  ${radio("winner", "null", v.winner === null, "None")}
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="label">Notes (optional)</label>
+              <textarea id="notes" rows="3" class="input" placeholder="Anything to remember...">${escapeHtml(v.notes || "")}</textarea>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button class="btn" type="submit">${isEdit ? "Update Game" : "Save Game"}</button>
+              <a href="#/games" class="btn-secondary">Back to List</a>
+              ${isEdit ? `<button id="dupGame" class="btn-secondary" type="button">Duplicate</button>` : ""}
+            </div>
+            <p id="formError" class="text-sm text-red-600 mt-2 hidden"></p>
+          </form>
+        </section>
+      `;
+
+            $("#gameForm").addEventListener("submit", (e) => {
+                e.preventDefault();
+                const dt = fromLocalInputValue($("#dateTime").value);
+                const teamA = [$("#a1").value, $("#a2").value].map(normHandle);
+                const teamB = [$("#b1").value, $("#b2").value].map(normHandle);
+                const cocksUsed = Math.max(0, Math.trunc(toNumber($("#cocksUsed").value)));
+                const winnerRaw = $$("input[name=winner]").find(i => i.checked)?.value ?? "null";
+                const winner = winnerRaw === "A" || winnerRaw === "B" ? winnerRaw : null;
+                const notes = $("#notes").value || "";
+
+                // validation
+                const handles = [...teamA, ...teamB].map(h => normHandle(h));
+                if (handles.some(h => !h)) return showFormError("All 4 Instagram handles are required.");
+                const distinct = new Set(handles);
+                if (distinct.size !== 4) return showFormError("Handles must be 4 distinct players.");
+                if (cocksUsed < 0) return showFormError("Cocks used must be ≥ 0.");
+
+                // original case map update
+                const original = {};
+                [$("#a1"), $("#a2"), $("#b1"), $("#b2")].forEach(inp => {
+                    const raw = (inp.value || "").trim();
+                    const n = normHandle(raw);
+                    if (n) original[n] = raw.startsWith("@") ? raw : "@" + raw;
+                });
+
+                const newGame = {
+                    id: v.id,
+                    dateTime: dt,
+                    teamA, teamB,
+                    cocksUsed,
+                    winner,
+                    notes,
+                    original
+                };
+
+                if (isEdit) {
+                    const idx = games.findIndex(g => g.id === v.id);
+                    if (idx !== -1) games[idx] = newGame; else games.push(newGame);
+                } else {
+                    games.push(newGame);
+                }
+                saveGames(games);
+                toast(isEdit ? "Game updated" : "Game saved");
+                location.hash = "#/games";
+            });
+
+            function showFormError(msg) {
+                const el = $("#formError"); el.textContent = msg; el.classList.remove("hidden");
+                setTimeout(() => el.classList.add("hidden"), 2000);
+            }
+
+            if (isEdit) {
+                $("#dupGame").addEventListener("click", () => {
+                    const copy = structuredClone(existing);
+                    copy.id = uuid();
+                    copy.dateTime = new Date().toISOString();
+                    games.push(copy);
+                    saveGames(games);
+                    toast("Game duplicated");
+                    location.hash = `#/games/edit/${copy.id}`;
+                });
+            }
+        }
+
+        function renderGamesList() {
+            const games = loadGames().slice().sort((a, b) => b.dateTime.localeCompare(a.dateTime));
+            $("#route-root").innerHTML = `
+        <section>
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+            <h2 class="text-lg font-semibold">Games</h2>
+            <div class="flex items-center gap-2">
+              <input id="search" class="input w-64" placeholder="Search by @handle or date (YYYY-MM-DD)">
+              <a href="#/games/new" class="btn">➕ New Game</a>
+            </div>
+          </div>
+          <div id="gamesTable"></div>
+        </section>
+      `;
+            const render = () => {
+                const q = ($("#search").value || "").trim().toLowerCase();
+                const filtered = games.filter(g => {
+                    if (!q) return true;
+                    const date = g.dateTime.slice(0, 10);
+                    const s = [date, ...g.teamA, ...g.teamB].join(" ").toLowerCase();
+                    return s.includes(q);
+                });
+                $("#gamesTable").innerHTML = tableGames(filtered);
+                $$("[data-action=del]").forEach(btn => {
+                    btn.addEventListener("click", async () => {
+                        const id = btn.dataset.id;
+                        const ok = await confirmModal("Delete Game", "This will permanently remove the game. Continue?");
+                        if (!ok) return;
+                        const list = loadGames();
+                        const idx = list.findIndex(g => g.id === id);
+                        if (idx !== -1) list.splice(idx, 1);
+                        saveGames(list);
+                        toast("Game deleted");
+                        render();
+                    });
+                });
+            };
+            $("#search").addEventListener("input", render);
+            render();
+        }
+
+        function renderGameDetail(id) {
+            const games = loadGames();
+            const g = games.find(x => x.id === id);
+            if (!g) {
+                $("#route-root").innerHTML = `<p class="text-sm">Game not found. <a class="link" href="#/games">Back</a></p>`;
+                return;
+            }
+            const settings = loadSettings();
+            const originalMap = { ...buildOriginalCaseMap(games), ...(g.original || {}) };
+            const cockShareEach = (g.cocksUsed * settings.cockUnitPrice) / 4;
+
+            $("#route-root").innerHTML = `
+        <section class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold">Game Detail</h2>
+          <div class="flex items-center gap-2">
+            <a class="btn-secondary" href="#/games/edit/${g.id}">Edit</a>
+            <button id="delGame" class="btn-secondary">Delete</button>
+            <a class="btn" href="#/games">Back</a>
+          </div>
+        </section>
+        <section class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="rounded-xl border border-gray-200 dark:border-zinc-800 p-4">
+            <div class="text-sm text-gray-600 dark:text-zinc-300">Date</div>
+            <div class="font-medium">${new Date(g.dateTime).toLocaleString()}</div>
+          </div>
+          <div class="rounded-xl border border-gray-200 dark:border-zinc-800 p-4">
+            <div class="text-sm text-gray-600 dark:text-zinc-300">Cocks Used</div>
+            <div class="font-medium">${g.cocksUsed}</div>
+          </div>
+          <div class="rounded-xl border border-gray-200 dark:border-zinc-800 p-4">
+            <div class="text-sm text-gray-600 dark:text-zinc-300">Team A</div>
+            <div class="font-medium">${g.teamA.map(h => `<span class="badge mr-1">${displayHandle(originalMap[h] || h)}</span>`).join(" ")}</div>
+          </div>
+          <div class="rounded-xl border border-gray-200 dark:border-zinc-800 p-4">
+            <div class="text-sm text-gray-600 dark:text-zinc-300">Team B</div>
+            <div class="font-medium">${g.teamB.map(h => `<span class="badge mr-1">${displayHandle(originalMap[h] || h)}</span>`).join(" ")}</div>
+          </div>
+          <div class="rounded-xl border border-gray-200 dark:border-zinc-800 p-4">
+            <div class="text-sm text-gray-600 dark:text-zinc-300">Winner</div>
+            <div class="font-medium">${g.winner ?? "None"}</div>
+          </div>
+          <div class="rounded-xl border border-gray-200 dark:border-zinc-800 p-4">
+            <div class="text-sm text-gray-600 dark:text-zinc-300">Cock Share (per player)</div>
+            <div class="font-medium">${fmtCurrency(cockShareEach)}</div>
+          </div>
+        </section>
+        ${g.notes ? `<section class="mt-4"><h3 class="font-semibold mb-1">Notes</h3><p class="text-sm whitespace-pre-wrap">${escapeHtml(g.notes)}</p></section>` : ""}
+      `;
+            $("#delGame").addEventListener("click", async () => {
+                const ok = await confirmModal("Delete Game", "This will permanently remove the game. Continue?");
+                if (!ok) return;
+                const list = loadGames();
+                const idx = list.findIndex(x => x.id === g.id);
+                if (idx !== -1) list.splice(idx, 1);
+                saveGames(list);
+                toast("Game deleted");
+                location.hash = "#/games";
+            });
+        }
+
+        function renderReports() {
+            const settings = loadSettings();
+            const games = loadGames();
+            const originalMap = buildOriginalCaseMap(games);
+
+            const perPlayer = calcTotalsPerPlayer(settings, games);
+            const leaderboard = Object.entries(perPlayer).map(([h, t]) => ({
+                player: originalMap[h] ?? "@" + h,
+                handle: h,
+                games: t.games, wins: t.wins, losses: t.losses,
+                winRate: t.winRate,
+            })).sort((a, b) => {
+                if (b.winRate !== a.winRate) return b.winRate - a.winRate;
+                if (b.games !== a.games) return b.games - a.games;
+                return a.player.localeCompare(b.player);
+            });
+
+            const payments = Object.entries(perPlayer).map(([h, t]) => ({
+                player: originalMap[h] ?? "@" + h,
+                handle: h,
+                cockShare: t.cockShare,
+                landShare: t.landShare,
+                totalOwed: t.totalOwed
+            })).sort((a, b) => b.totalOwed - a.totalOwed);
+
+            const topWinners = buildTopWinners(perPlayer, originalMap);
+
+            const totalCockSpend = games.reduce((acc, g) => acc + g.cocksUsed * settings.cockUnitPrice, 0);
+            const totalLandCost = settings.landTotalCost;
+            const grandTotal = totalCockSpend + totalLandCost;
+
+            $("#route-root").innerHTML = `
+        <section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          ${cardStat("Total Cock Spend", fmtCurrency(totalCockSpend))}
+          ${cardStat("Total Land Cost", fmtCurrency(totalLandCost))}
+          ${cardStat("Grand Total", fmtCurrency(grandTotal))}
+        </section>
+
+        <section class="mt-6 flex flex-wrap gap-2">
+          <button id="exportJSON" class="btn-secondary">Export JSON</button>
+          <button id="importJSON" class="btn-secondary">Import JSON</button>
+          <button id="exportPaymentsCSV" class="btn">Export payments.csv</button>
+          <button id="exportLeaderboardCSV" class="btn">Export leaderboard.csv</button>
+          <button id="exportTopWinnersCSV" class="btn">Export top_winners.csv</button>
+          <input id="importFile" type="file" accept=".json,application/json" class="hidden">
+        </section>
+
+        <section class="mt-8">
+          <h2 class="text-lg font-semibold mb-3">Leaderboard</h2>
+          <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-800 table-sticky">
+            <table class="min-w-full text-sm">
+              <thead class="bg-gray-50 dark:bg-zinc-900/50">
+                <tr>
+                  <th class="px-3 py-2 text-left">Player</th>
+                  <th class="px-3 py-2 text-right">Games</th>
+                  <th class="px-3 py-2 text-right">Wins</th>
+                  <th class="px-3 py-2 text-right">Losses</th>
+                  <th class="px-3 py-2 text-right">Win Rate %</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${leaderboard.map(r => `
+                  <tr class="border-t border-gray-100 dark:border-zinc-800">
+                    <td class="px-3 py-2">${displayHandle(r.player)}</td>
+                    <td class="px-3 py-2 text-right">${r.games}</td>
+                    <td class="px-3 py-2 text-right">${r.wins}</td>
+                    <td class="px-3 py-2 text-right">${r.losses}</td>
+                    <td class="px-3 py-2 text-right">${r.winRate.toFixed(1)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="mt-8">
+          <h2 class="text-lg font-semibold mb-3">Payments Summary</h2>
+          <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-800 table-sticky">
+            <table class="min-w-full text-sm">
+              <thead class="bg-gray-50 dark:bg-zinc-900/50">
+                <tr>
+                  <th class="px-3 py-2 text-left">Player</th>
+                  <th class="px-3 py-2 text-right">Cock Share</th>
+                  <th class="px-3 py-2 text-right">Land Share</th>
+                  <th class="px-3 py-2 text-right">Total Owed</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${payments.map(r => `
+                  <tr class="border-t border-gray-100 dark:border-zinc-800">
+                    <td class="px-3 py-2">${displayHandle(r.player)}</td>
+                    <td class="px-3 py-2 text-right">${fmtCurrency(r.cockShare)}</td>
+                    <td class="px-3 py-2 text-right">${fmtCurrency(r.landShare)}</td>
+                    <td class="px-3 py-2 text-right font-medium">${fmtCurrency(r.totalOwed)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="mt-8">
+          <h2 class="text-lg font-semibold mb-3">Top Winners (Most Wins)</h2>
+          <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-800 table-sticky">
+            <table class="min-w-full text-sm">
+              <thead class="bg-gray-50 dark:bg-zinc-900/50">
+                <tr>
+                  <th class="px-3 py-2 text-left">Rank</th>
+                  <th class="px-3 py-2 text-left">Name</th>
+                  <th class="px-3 py-2 text-right">Total Wins</th>
+                  <th class="px-3 py-2 text-right">Total Losses</th>
+                  <th class="px-3 py-2 text-right">Total Pay</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${topWinners.map(r => `
+                  <tr class="border-t border-gray-100 dark:border-zinc-800">
+                    <td class="px-3 py-2">${r.rank}</td>
+                    <td class="px-3 py-2">${displayHandle(r.name)}</td>
+                    <td class="px-3 py-2 text-right">${r.wins}</td>
+                    <td class="px-3 py-2 text-right">${r.losses}</td>
+                    <td class="px-3 py-2 text-right">${fmtCurrency(r.totalPay)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      `;
+
+            // Exports/Imports
+            $("#exportJSON").addEventListener("click", () => {
+                const out = {
+                    settings,
+                    games,
+                    schemaVersion: SCHEMA_VERSION,
+                };
+                download("baddy-data.json", JSON.stringify(out, null, 2), "application/json");
+            });
+            $("#importJSON").addEventListener("click", () => $("#importFile").click());
+            $("#importFile").addEventListener("change", async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                    const text = await file.text();
+                    const data = JSON.parse(text);
+                    if (!data || typeof data !== "object") throw new Error("Invalid JSON");
+                    if (!("settings" in data) || !("games" in data)) throw new Error("Missing keys");
+                    saveSettings(data.settings || {});
+                    saveGames(Array.isArray(data.games) ? data.games : []);
+                    toast("Import successful");
+                    onRoute();
+                } catch (err) {
+                    console.error(err);
+                    toast("Import failed: " + err.message, "error");
+                } finally {
+                    e.target.value = "";
+                }
+            });
+
+            $("#exportPaymentsCSV").addEventListener("click", () => {
+                const rows = [["Player", "CockShare", "LandShare", "TotalOwed"]];
+                payments.forEach(r => {
+                    rows.push([r.player, r.cockShare, r.landShare, r.totalOwed]);
+                });
+                download("payments.csv", toCSV(rows), "text/csv");
+            });
+
+            $("#exportLeaderboardCSV").addEventListener("click", () => {
+                const rows = [["Player", "Games", "Wins", "Losses", "WinRate"]];
+                leaderboard.forEach(r => {
+                    rows.push([r.player, r.games, r.wins, r.losses, r.winRate.toFixed(1)]);
+                });
+                download("leaderboard.csv", toCSV(rows), "text/csv");
+            });
+
+            $("#exportTopWinnersCSV").addEventListener("click", () => {
+                const rows = [["Rank", "Name", "TotalWins", "TotalLosses", "TotalPay"]];
+                topWinners.forEach(r => {
+                    rows.push([r.rank, r.name, r.wins, r.losses, r.totalPay]);
+                });
+                download("top_winners.csv", toCSV(rows), "text/csv");
+            });
+        }
+
+        // ------------------------------
+        // UI Helpers
+        // ------------------------------
+        function cardStat(title, value) {
+            return `
+        <div class="rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 shadow-sm">
+          <div class="text-sm text-gray-600 dark:text-zinc-300">${title}</div>
+          <div class="mt-1 text-xl font-semibold">${value}</div>
+        </div>
+      `;
+        }
+
+        function tableGames(rows) {
+            if (!rows.length) {
+                return `
+          <div class="rounded-xl border border-dashed border-gray-300 dark:border-zinc-700 p-8 text-center">
+            <p class="text-sm mb-3">No games yet.</p>
+            <a href="#/games/new" class="btn">Add your first game</a>
+          </div>
+        `;
+            }
+            const games = loadGames();
+            const originalMap = buildOriginalCaseMap(games);
+            return `
+        <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-zinc-800 table-sticky">
+          <table class="min-w-full text-sm">
+            <thead class="bg-gray-50 dark:bg-zinc-900/50">
+              <tr>
+                <th class="px-3 py-2 text-left">Date</th>
+                <th class="px-3 py-2 text-left">Team A</th>
+                <th class="px-3 py-2 text-left">Team B</th>
+                <th class="px-3 py-2 text-right">Cocks Used</th>
+                <th class="px-3 py-2 text-left">Winner</th>
+                <th class="px-3 py-2 text-left">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(g => `
+                <tr class="border-t border-gray-100 dark:border-zinc-800">
+                  <td class="px-3 py-2 whitespace-nowrap">${new Date(g.dateTime).toLocaleString()}</td>
+                  <td class="px-3 py-2">${g.teamA.map(h => `<span class="badge mr-1">${displayHandle(originalMap[h] || h)}</span>`).join(" ")}</td>
+                  <td class="px-3 py-2">${g.teamB.map(h => `<span class="badge mr-1">${displayHandle(originalMap[h] || h)}</span>`).join(" ")}</td>
+                  <td class="px-3 py-2 text-right">${g.cocksUsed}</td>
+                  <td class="px-3 py-2">${g.winner ?? "None"}</td>
+                  <td class="px-3 py-2">
+                    <div class="flex items-center gap-2">
+                      <a class="link" href="#/games/${g.id}">View</a>
+                      <a class="link" href="#/games/edit/${g.id}">Edit</a>
+                      <button class="link text-red-600" data-action="del" data-id="${g.id}">Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+        }
+
+        function radio(name, value, checked, label) {
+            const id = name + "_" + value;
+            return `
+        <label class="inline-flex items-center gap-2">
+          <input type="radio" name="${name}" id="${id}" value="${value}" ${checked ? "checked" : ""} class="h-4 w-4">
+          <span>${label}</span>
+        </label>
+      `;
+        }
+
+        function toLocalInputValue(iso) {
+            const d = new Date(iso);
+            const pad = (n) => String(n).padStart(2, "0");
+            const yyyy = d.getFullYear();
+            const mm = pad(d.getMonth() + 1);
+            const dd = pad(d.getDate());
+            const hh = pad(d.getHours());
+            const mi = pad(d.getMinutes());
+            return `${yyyy}-${mm}-${dd}T${hh}:${mi}`;
+        }
+        function fromLocalInputValue(val) {
+            // keep as local time ISO string
+            const d = new Date(val);
+            if (isNaN(+d)) return new Date().toISOString();
+            return d.toISOString();
+        }
+
+        function escapeHtml(s = "") {
+            return s.replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+        }
+
+        function toCSV(rows) {
+            return rows.map(r => r.map(field => {
+                if (field === null || field === undefined) return "";
+                const s = String(field);
+                if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+                return s;
+            }).join(",")).join("\n");
+        }
+    </script>
+</body>
+
+</html>
